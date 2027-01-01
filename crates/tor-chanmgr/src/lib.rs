@@ -239,6 +239,7 @@ impl<R: Runtime> ChanMgr<R> {
         let (sender, receiver) = event::channel();
         let sender = Arc::new(std::sync::Mutex::new(sender));
         let reporter = BootstrapReporter(sender);
+        let connect_timeout = config.cfg.connect_timeout;
         let transport =
             transport::DefaultTransport::new(runtime.clone(), config.cfg.outbound_proxy.clone());
         cfg_if::cfg_if! {
@@ -246,12 +247,15 @@ impl<R: Runtime> ChanMgr<R> {
                 let builder = if let Some(auth_material) = &config.auth_material {
                     builder::ChanBuilder::new_relay(runtime.clone(), transport, auth_material.clone(), config.my_addrs, None)?
                         .with_bandwidth_pools(config.bw_pools)
+                        .with_connect_timeout(connect_timeout)
                 } else {
                     // Yes, clients can have the "relay" feature enabled (unit tests).
                     builder::ChanBuilder::new_client(runtime.clone(), transport)
+                        .with_connect_timeout(connect_timeout)
                 };
             } else {
-                let builder =  builder::ChanBuilder::new_client(runtime.clone(), transport);
+                let builder = builder::ChanBuilder::new_client(runtime.clone(), transport)
+                    .with_connect_timeout(connect_timeout);
             }
         };
 
