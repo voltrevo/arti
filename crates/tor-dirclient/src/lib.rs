@@ -357,8 +357,9 @@ where
     SP: SleepProvider,
 {
     // Just like with the other timeouts in this code, this should probably be
-    // configurable and may even be too much.
-    let read_timeout = Duration::from_secs(10);
+    // configurable and may even be too much. 60s matches upstream Arti's
+    // body-read timeout and accommodates slow transports / large requests.
+    let read_timeout = Duration::from_secs(60);
     runtime
         .timeout(read_timeout, read_headers_internal(stream))
         .await
@@ -470,14 +471,22 @@ where
     let mut written_total: usize = 0;
     // TODO(nickm): This should be an option, and is maybe too long.
     // Though for some users it may be too short?
-    let read_timeout = Duration::from_secs(10);
-    let timer = runtime.sleep(read_timeout).fuse();
-    futures::pin_mut!(timer);
+    // Idle timeout per read. Upstream Arti uses 60s here; 10s is too short
+    // for slow transports (bridges / pluggable transports) where a large
+    // request or a busy relay can easily pause the response for >10s.
+    let read_timeout = Duration::from_secs(60);
 
     loop {
         // allocate buffer for next read
         result.resize(written_total + buffer_window_size, 0);
         let buf: &mut [u8] = &mut result[written_total..written_total + buffer_window_size];
+
+        // Restart the read timeout for each read: this is an idle timeout on
+        // lack of progress, not a cap on the total download time. A fixed
+        // total-download timer makes directory downloads fail on slow
+        // transports (e.g. bridges / pluggable transports).
+        let timer = runtime.sleep(read_timeout).fuse();
+        futures::pin_mut!(timer);
 
         let status = futures::select! {
             status = stream.read(buf).fuse() => status,
