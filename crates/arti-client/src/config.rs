@@ -922,6 +922,7 @@ mod test {
             .request_timeout(10 * sec)
             .request_max_retries(22)
             .request_loyalty(3600 * sec);
+        bld.channel().connect_timeout(120 * sec);
         bld.address_filter().allow_local_addrs(true);
 
         let val = bld.build().unwrap();
@@ -1157,5 +1158,22 @@ mod test {
         for (test_case, expected) in test_cases.iter() {
             chk(&from_toml(test_case), *expected);
         }
+    }
+
+    #[test]
+    fn channel_connect_timeout_from_toml() {
+        let cfg: toml::Value = toml::from_str(
+            r#"
+                [channel]
+                connect_timeout = "2 minutes"
+            "#,
+        )
+        .unwrap();
+        let cfg: TorClientConfigBuilder = cfg.try_into().unwrap();
+        let cfg = cfg.build().unwrap();
+        assert_eq!(
+            cfg.channel.connect_timeout(),
+            Some(std::time::Duration::from_secs(120))
+        );
     }
 }

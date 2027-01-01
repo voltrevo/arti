@@ -69,6 +69,11 @@ where
     /// Bandwidth pools shared by all channels for global rate limiting.
     #[cfg(feature = "relay")]
     bw_pools: Option<ChannelBandwidthPools>,
+    /// Timeout for establishing an outbound channel, if configured.
+    ///
+    /// If this is `None`, a default is chosen based on the channel method;
+    /// see [`ChanBuilder::connect_timeout`].
+    connect_timeout: Option<std::time::Duration>,
 }
 
 impl<R: Runtime, H: TransportImplHelper> ChanBuilder<R, H>
@@ -92,7 +97,23 @@ where
             create_request_handler: None,
             #[cfg(feature = "relay")]
             bw_pools: None,
+            connect_timeout: None,
         }
+    }
+
+    /// Set the timeout for establishing an outbound channel.
+    ///
+    /// If this is `None` (the default), a default is chosen based on the
+    /// channel method; see [`ChanBuilder::connect_timeout`].
+    pub fn with_connect_timeout(mut self, connect_timeout: Option<std::time::Duration>) -> Self {
+        self.connect_timeout = connect_timeout;
+        self
+    }
+
+    /// Return the timeout to use when establishing an outbound channel to `target`.
+    fn connect_timeout(&self, target: &OwnedChanTarget) -> std::time::Duration {
+        self.connect_timeout
+            .unwrap_or_else(|| default_connect_timeout(target))
     }
 
     /// Construct a new relay specific ChanBuilder.
@@ -219,12 +240,7 @@ where
     ) -> crate::Result<Arc<tor_proto::channel::Channel>> {
         use tor_rtcompat::SleepProviderExt;
 
-        // TODO: make this an option.  And make a better value.
-        let delay = if target.chan_method().is_direct() {
-            std::time::Duration::new(5, 0)
-        } else {
-            std::time::Duration::new(10, 0)
-        };
+        let delay = self.connect_timeout(target);
 
         self.runtime
             .timeout(delay, self.connect_no_timeout(target, reporter.0, memquota))
@@ -735,6 +751,20 @@ impl crate::mgr::AbstractChannel for tor_proto::channel::Channel {
     }
 }
 
+/// Return the default timeout for establishing an outbound channel to `target`.
+///
+/// This is used when no `connect_timeout` is configured.  Direct connections
+/// get a shorter timeout than connections made via a pluggable transport,
+/// which may have to do extra work before the TLS handshake can start.
+fn default_connect_timeout(target: &OwnedChanTarget) -> Duration {
+    // TODO: make a better value.
+    if target.chan_method().is_direct() {
+        Duration::new(5, 0)
+    } else {
+        Duration::new(10, 0)
+    }
+}
+
 #[cfg(test)]
 mod test {
     // @@ begin test lint list maintained by maint/add_warning @@
@@ -864,5 +894,18 @@ mod test {
         })
     }
 
-    // TODO: Write tests for timeout logic, once there is smarter logic.
+    #[test]
+    fn default_connect_timeout_for_direct_target() {
+        let addr: SocketAddr = "192.0.2.1:443".parse().unwrap();
+        let target = tor_linkspec::OwnedChanTargetBuilder::default()
+            .addrs(vec![addr])
+            .method(ChannelMethod::Direct(vec![addr]))
+            .build()
+            .unwrap();
+        assert_eq!(
+            default_connect_timeout(&target),
+            Duration::new(5, 0),
+            "direct connections should keep the 5 second default timeout"
+        );
+    }
 }

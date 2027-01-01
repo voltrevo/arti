@@ -8,6 +8,7 @@ use derive_deftly::Deftly;
 use percent_encoding::{AsciiSet, CONTROLS, percent_decode_str, utf8_percent_encode};
 use serde::Deserialize;
 use std::net::{IpAddr, SocketAddr};
+use std::time::Duration;
 use tor_config::PaddingLevel;
 use tor_config::derive::prelude::*;
 use tor_socksproto::SocksAuth;
@@ -422,12 +423,44 @@ pub struct ChannelConfig {
         attr = serde(deserialize_with = "deserialize_outbound_proxy"),
     ))]
     pub(crate) outbound_proxy: Option<ProxyProtocol>,
+
+    /// Timeout for establishing an outbound channel to a relay or bridge.
+    ///
+    /// This covers the transport connection (which may involve a pluggable
+    /// transport), the TLS handshake, and the Tor link handshake.
+    ///
+    /// If this is unset, a default is used: 5 seconds for direct
+    /// connections, and 10 seconds for connections made via a pluggable
+    /// transport.
+    ///
+    /// Note that some pluggable transports (for example Snowflake, which
+    /// runs over WebRTC) can take much longer than 10 seconds to establish
+    /// a connection, especially on constrained networks or when the
+    /// transport is itself running in a browser.
+    ///
+    /// (This is the `connect_timeout` option in the `[channel]` section of
+    /// the Arti configuration.)
+    #[deftly(tor_config(
+        no_magic,
+        default,
+        setter(strip_option),
+        attr = serde(with = "tor_config::derive::exports::humantime_serde::option")
+    ))]
+    pub(crate) connect_timeout: Option<Duration>,
 }
 
 impl ChannelConfig {
     /// Return the outbound proxy configured for this channel, if any.
     pub fn outbound_proxy(&self) -> Option<&ProxyProtocol> {
         self.outbound_proxy.as_ref()
+    }
+
+    /// Return the configured outbound channel connect timeout, if any.
+    ///
+    /// See [`ChannelConfig::connect_timeout`] for the default behavior when
+    /// this is `None`.
+    pub fn connect_timeout(&self) -> Option<Duration> {
+        self.connect_timeout
     }
 }
 
@@ -462,6 +495,17 @@ mod test {
         let config = ChannelConfig::default();
 
         assert_eq!(PaddingLevel::Normal, config.padding);
+        assert_eq!(config.connect_timeout(), None);
+    }
+
+    #[test]
+    fn channel_config_connect_timeout() {
+        let config = ChannelConfigBuilder::default()
+            .connect_timeout(Duration::from_secs(120))
+            .build()
+            .unwrap();
+
+        assert_eq!(config.connect_timeout(), Some(Duration::from_secs(120)));
     }
 
     #[test]
